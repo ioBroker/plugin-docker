@@ -274,8 +274,9 @@ starting behind its socket. A daemon that does not answer by then counts as not 
 -->
 
 ## Changelog
-### **WORK IN PROGRESS**
+### 1.5.0 (2026-12-11)
 - (@GermanBluefox) Attributes of `encryptedNative` are decrypted before they are substituted into the compose file. `${config.apiToken}` handed the cipher text to the container, so a password or API key had to be stored unencrypted in the instance object. The debug log of the rendered configuration shows these values as `***`
+
 ### 1.4.0 (2026-11-23)
 - (@GermanBluefox) Images can be pinned to a digest: `image: 'name@sha256:...'` (or `name:tag@sha256:...`). Before, the plugin looked for the image as `repository:tag` only, did not find an image pulled by digest, reported `not found after pull` and skipped the container. A pinned image is never updated by `iobAutoImageUpdate`; another digest in the compose file recreates the container
 - (@GermanBluefox) An image with several tags is found by each of them. With the Docker API (socket or TCP) only the first tag reported by Docker was compared, so `influxdb:2` was not found when the same image was also tagged `influxdb:2.7` and Docker listed that one first - the container was skipped with `not found after pull`

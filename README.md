@@ -149,6 +149,17 @@ You can inject adapter config values into Compose using `${config.<path>}`. For 
 
 Fallback syntax `${varName:-default}` is supported; the default is used if the referenced config value is empty or undefined.
 
+### Encrypted values
+
+Attributes listed in `encryptedNative` of the adapter are decrypted before they are substituted, the way the adapter sees them in `this.config`. A password or an API key can therefore stay encrypted in the instance object and still reach the container in plain text:
+
+```yaml
+environment:
+    API_KEY: '${config.apiToken}' # "apiToken" is listed in encryptedNative of io-package.json
+```
+
+As in js-controller, only top-level string attributes are decrypted. The rendered configuration in the debug log shows these values as `***`. Note that Docker keeps the environment of a container in plain text: anyone who can run `docker inspect` on the host can read it.
+
 ## Naming & Networks
 
 - Container names: If you omit `container_name`, the plugin generates `iob_<adapterName>_<instance>_<service>` (service part may be implicit).
@@ -263,6 +274,8 @@ starting behind its socket. A daemon that does not answer by then counts as not 
 -->
 
 ## Changelog
+### **WORK IN PROGRESS**
+- (@GermanBluefox) Attributes of `encryptedNative` are decrypted before they are substituted into the compose file. `${config.apiToken}` handed the cipher text to the container, so a password or API key had to be stored unencrypted in the instance object. The debug log of the rendered configuration shows these values as `***`
 ### 1.4.0 (2026-11-23)
 - (@GermanBluefox) Images can be pinned to a digest: `image: 'name@sha256:...'` (or `name:tag@sha256:...`). Before, the plugin looked for the image as `repository:tag` only, did not find an image pulled by digest, reported `not found after pull` and skipped the container. A pinned image is never updated by `iobAutoImageUpdate`; another digest in the compose file recreates the container
 - (@GermanBluefox) An image with several tags is found by each of them. With the Docker API (socket or TCP) only the first tag reported by Docker was compared, so `influxdb:2` was not found when the same image was also tagged `influxdb:2.7` and Docker listed that one first - the container was skipped with `not found after pull`

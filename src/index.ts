@@ -29,6 +29,7 @@ import composeFromYaml, { type ComposeTop } from './lib/parseDockerCompose';
 import { composeToContainerConfigs } from './lib/compose2config';
 import { walkTheConfig } from './lib/templates';
 import { resolveDockerApi, type DockerApiConfig } from './lib/dockerApi';
+import { decryptNative, maskSecrets } from './lib/secrets';
 
 export type DockerConfig = ComposeTop;
 
@@ -103,8 +104,23 @@ export default class DockerPlugin extends PluginBase {
         if (isNaN(instance)) {
             throw new Error(`Cannot find instance number in ${this.settings.parentNamespace}`);
         }
+        // The templates see the configuration as the adapter does in `this.config`: with the attributes of
+        // `encryptedNative` decrypted, so `${config.password}` hands the password to the container.
+        const { config: instanceConfig, secrets } = await decryptNative({
+            native: instanceObj.native,
+            encryptedNative: instanceObj.encryptedNative,
+            getSecret: async () => {
+                const systemConfig = (await this.getObject('system.config')) as ioBroker.SystemConfigObject | null;
+                return systemConfig?.native?.secret;
+            },
+            onError: (attr, e) =>
+                this.log.error(`Cannot decrypt attribute ${attr} of ${this.settings.parentNamespace}: ${e.message}`),
+        });
+        // The rendered configuration holds these values in plain text: they must not reach the log
+        const forLog = (value: unknown): string => maskSecrets(JSON.stringify(value), secrets);
+
         // The plugin config may hold templates too. iobDockerApi is resolved below, by resolveDockerApi().
-        const renderedConfig: DockerConfig = walkTheConfig(pluginConfig, instanceObj.native, {
+        const renderedConfig: DockerConfig = walkTheConfig(pluginConfig, instanceConfig as ioBroker.AdapterConfig, {
             instance,
         });
 
@@ -137,11 +153,15 @@ export default class DockerPlugin extends PluginBase {
                     }
 
                     if (parsed) {
-                        const pureFileConfig: ComposeTop = walkTheConfig(parsed, instanceObj.native, {
-                            instance,
-                        });
+                        const pureFileConfig: ComposeTop = walkTheConfig(
+                            parsed,
+                            instanceConfig as ioBroker.AdapterConfig,
+                            {
+                                instance,
+                            },
+                        );
                         this.log.debug(
-                            `Rendered docker-compose file for docker ${filePath}: ${JSON.stringify(pureFileConfig)}`,
+                            `Rendered docker-compose file for docker ${filePath}: ${forLog(pureFileConfig)}`,
                         );
                         const configs = composeToContainerConfigs(pureFileConfig);
                         for (const config of configs) {
@@ -149,9 +169,7 @@ export default class DockerPlugin extends PluginBase {
                             // for the service to be started. A missing label means "not managed" -
                             // this is intentional, do not relax it to `!== false`.
                             if (config.iobEnabled) {
-                                this.log.debug(
-                                    `Use following config for docker ${filePath}: ${JSON.stringify(config)}`,
-                                );
+                                this.log.debug(`Use following config for docker ${filePath}: ${forLog(config)}`);
                                 this.#configurations.push(config);
                             } else if (config.iobEnabled === false) {
                                 // An explicit `false` switches off a service that may have run before,
@@ -182,7 +200,7 @@ export default class DockerPlugin extends PluginBase {
         // The Docker API the containers run on: the one of the host, or a connection of system.docker
         this.#iobDockerApi = await resolveDockerApi({
             iobDockerApi: pluginConfig.iobDockerApi,
-            instanceConfig: instanceObj.native,
+            instanceConfig: instanceConfig as ioBroker.AdapterConfig,
             instance,
             getSystemDocker: () => this.getObject('system.docker'),
             log: this.log,

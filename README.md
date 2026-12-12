@@ -274,6 +274,8 @@ starting behind its socket. A daemon that does not answer by then counts as not 
 -->
 
 ## Changelog
+### **WORK IN PROGRESS**
+- (@GermanBluefox) A container that lost the network it was created in is connected to it again. Docker drops that network when a start fails while it sets up the networking - e.g. a port published on an address the host does not have yet, as after a power cut when the host boots faster than the router. The next start succeeded without any network: no published ports, no connection to the outside, while Docker still reported the container as healthy. The plugin now connects the missing network before it starts the container (also in the monitoring) and when it finds the container running without it, and logs a warning
 ### 1.5.0 (2026-12-11)
 - (@GermanBluefox) Attributes of `encryptedNative` are decrypted before they are substituted into the compose file. `${config.apiToken}` handed the cipher text to the container, so a password or API key had to be stored unencrypted in the instance object. The debug log of the rendered configuration shows these values as `***`
 

@@ -116,7 +116,8 @@ function inspectFor(cfg) {
  * @param {Function} [options.mutate] receives the inspect answer and may change it
  * @param {string} [options.adapterDir] adapter directory, for env_file resolution
  * @param {object[]} [options.images] answer of `imageList()`, default: one image tagged like the service
- * @returns {Promise<{events: string[], logs: Array<[string, string]>, config: object, pulls: string[]}>}
+ * @param {string} [options.status] status of the existing container in `containerList()`, default: running
+ * @returns {Promise<{events: string[], calls: string[], logs: Array<[string, string]>, config: object, pulls: string[]}>}
  */
 async function reconcile(yaml, options = {}) {
     const configs = composeToContainerConfigs(composeFromYaml.default(yaml));
@@ -126,6 +127,9 @@ async function reconcile(yaml, options = {}) {
     }
 
     const events = [];
+    // network connects and starts, in their order - kept apart from `events`, which only holds
+    // the create / recreate decisions
+    const calls = [];
     const logs = [];
     const pulls = [];
     const logger = {
@@ -154,7 +158,7 @@ async function reconcile(yaml, options = {}) {
         const runningName =
             cfg.name === prefix || String(cfg.name).startsWith(`${prefix}_`) ? cfg.name : `${prefix}_${cfg.name}`;
 
-        manager.containerList = async () => [{ id: 'abc', names: runningName, status: 'running' }];
+        manager.containerList = async () => [{ id: 'abc', names: runningName, status: options.status || 'running' }];
         manager.imageList = async () =>
             options.images || [{ repository: cfg.image.split(':')[0], tag: cfg.image.split(':')[1] || 'latest' }];
         manager.imagePull = async image => {
@@ -166,8 +170,14 @@ async function reconcile(yaml, options = {}) {
         manager.volumeList = async () =>
             (cfg.mounts || []).filter(m => m.type === 'volume').map(m => ({ name: m.source }));
         manager.volumeCreate = async () => ({ stdout: '', stderr: '' });
-        manager.networkConnect = async () => ({ stdout: '', stderr: '' });
-        manager.containerStart = async () => ({ stdout: '', stderr: '' });
+        manager.networkConnect = async (_container, net) => {
+            calls.push(`connect:${net.name}`);
+            return { stdout: '', stderr: '' };
+        };
+        manager.containerStart = async () => {
+            calls.push('start');
+            return { stdout: '', stderr: '' };
+        };
         manager.containerRestart = async () => ({ stdout: '', stderr: '' });
         manager.containerRun = async () => {
             events.push('CREATE');
@@ -188,7 +198,7 @@ async function reconcile(yaml, options = {}) {
         DockerManager.prototype.init = originalInit;
     }
 
-    return { events, logs, config: cfg, pulls };
+    return { events, calls, logs, config: cfg, pulls };
 }
 
 module.exports = { reconcile, inspectFor };

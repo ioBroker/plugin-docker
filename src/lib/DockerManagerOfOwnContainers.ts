@@ -11,6 +11,7 @@ import type {
     ContainerStatus,
     DockerContainerInspect,
     Healthcheck,
+    NetworkAttachment,
 } from '../types';
 import DockerManager from './DockerManager';
 import { imageMatches, imageRefKey, normalizeImageRef } from './imageRef';
@@ -114,7 +115,8 @@ function deepCompare(object1: any, object2: any): boolean {
  * `networks` is reconciled by connecting the missing ones to the running container, so a
  * difference must not force a recreate. Docker also reports generated aliases and the effective
  * IPs there, which would never match the compose file and would recreate the container endlessly.
- * The network the container was *created* in is still compared, via `networkMode`.
+ * The network the container was *created* in is still compared, via `networkMode` - and connected
+ * again by `#connectMissingNetworks()` when docker lost it, as `networkMode` does not show that.
  *
  * The remaining ones cannot be read back from `inspect` in the form they were written, so every
  * check would report them as changed and recreate the container forever:
@@ -634,11 +636,11 @@ export default class DockerManagerOfOwnContainers extends DockerManager {
                 if (result.stderr) {
                     this.log.warn(`Cannot recreate own container ${container.name}: ${result.stderr}`);
                 } else {
-                    await this.#connectSecondaryNetworks(container);
+                    await this.#connectMissingNetworks(container);
                 }
             } else {
                 this.log.debug(`Configuration of own container ${container.name} is up to date`);
-                await this.#connectSecondaryNetworks(container);
+                await this.#connectMissingNetworks(container);
             }
 
             // Check if the container is running
@@ -695,22 +697,36 @@ export default class DockerManagerOfOwnContainers extends DockerManager {
     }
 
     /**
-     * Connect the container to every network beyond the one it was created in.
+     * Connect the container to every network of its configuration that it is not attached to.
      *
      * Docker attaches only a single network at creation time, so the remaining ones of a compose
      * `networks:` list have to be connected once the container exists.
      *
+     * The network the container was created in is checked as well. Docker drops it from the
+     * container when a start fails while the networking is set up - e.g. a port published on an
+     * address the host does not have yet, as after a power cut when the host boots faster than the
+     * DHCP server. The next start then succeeds without any network: no published ports, no way
+     * out, while `HostConfig.NetworkMode` still names the network, so `compareConfigs()` sees no
+     * difference. Docker allows connecting a stopped container, so this must run before it is started.
+     *
      * @param container desired configuration, with network names already prefixed
      */
-    async #connectSecondaryNetworks(container: ContainerConfig): Promise<void> {
+    async #connectMissingNetworks(container: ContainerConfig): Promise<void> {
+        if (typeof container.name !== 'string') {
+            return;
+        }
+        const primary = DockerManagerOfOwnContainers.#getPrimaryAttachment(container);
         const secondary = DockerManager.getSecondaryNetworks(container);
-        if (!secondary.length || typeof container.name !== 'string') {
+        if (!primary && !secondary.length) {
             return;
         }
         const inspect = await this.containerInspect(container.name);
         const connected = Object.keys(inspect?.NetworkSettings?.Networks || {});
+        // Without an inspect answer we cannot tell whether the creation network is missing, and
+        // connecting a container twice to the same network is an error
+        const wanted = primary && inspect ? [primary, ...secondary] : secondary;
 
-        for (const network of secondary) {
+        for (const network of wanted) {
             if (!network.name || connected.includes(network.name)) {
                 continue;
             }
@@ -719,10 +735,30 @@ export default class DockerManagerOfOwnContainers extends DockerManager {
                 this.log.warn(
                     `Cannot connect own container ${container.name} to network ${network.name}: ${result.stderr}`,
                 );
+            } else if (network === primary) {
+                this.log.warn(
+                    `Own container ${container.name} had lost its network ${network.name}, connected it again`,
+                );
             } else {
                 this.log.info(`Connected own container ${container.name} to network ${network.name}`);
             }
         }
+    }
+
+    /**
+     * The docker network the container is created in, or `undefined` when it does not join one:
+     * `host`, `none` and `container:<name>` give it the network stack of the host, none at all or
+     * the one of another container. Without a `networkMode` docker uses its default `bridge`.
+     *
+     * @param container desired configuration, with network names already prefixed
+     */
+    static #getPrimaryAttachment(container: ContainerConfig): NetworkAttachment | undefined {
+        const mode =
+            typeof container.networkMode === 'string' && container.networkMode ? container.networkMode : 'bridge';
+        if (mode === 'host' || mode === 'none' || mode.startsWith('container:')) {
+            return undefined;
+        }
+        return DockerManager.getPrimaryNetwork(container) || { name: mode };
     }
 
     /**
@@ -1048,7 +1084,7 @@ export default class DockerManagerOfOwnContainers extends DockerManager {
                             if (result.stderr) {
                                 this.log.warn(`Cannot start own container ${container.name}: ${result.stderr}`);
                             } else {
-                                await this.#connectSecondaryNetworks(container);
+                                await this.#connectMissingNetworks(container);
                                 anyStartedOrRunning ||= !!container.iobMonitoringEnabled;
                             }
                         } catch (e) {
@@ -1168,6 +1204,8 @@ export default class DockerManagerOfOwnContainers extends DockerManager {
                 if (!running || (running.status !== 'running' && running.status !== 'restarting')) {
                     this.log.warn(`Own container ${container.name} is not running. Restarting...`);
                     try {
+                        // the start that stopped it may have cost the container its network
+                        await this.#connectMissingNetworks(container);
                         const result = await this.containerStart(container.name);
                         if (result.stderr) {
                             this.log.warn(`Cannot start own container ${container.name}: ${result.stderr}`);

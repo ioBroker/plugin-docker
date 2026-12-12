@@ -223,4 +223,82 @@ services:
             }
         });
     });
+
+    // Docker drops the network from a container whose start failed while the networking was set
+    // up (seen with 29.9: a port published on an address the host did not have yet, after a power
+    // cut). The next start succeeds without any network, and HostConfig.NetworkMode still names it.
+    describe('a container that lost the network it was created in', () => {
+        const IN_OWN_NETWORK = `
+services:
+    svc:
+        image: nginx:1.27
+        container_name: svc
+        labels:
+            - 'iobEnabled=true'
+        ports:
+            - '192.168.1.187:5000:5000'
+        networks:
+            - true
+networks:
+    true:
+        driver: bridge
+`;
+        const withoutNetworks = inspect => {
+            inspect.NetworkSettings.Networks = {};
+        };
+
+        it('should connect a running container to it again, without recreating it', async () => {
+            const { events, calls, logs } = await reconcile(IN_OWN_NETWORK, { mutate: withoutNetworks });
+            if (events.length) {
+                throw new Error(`Expected no recreate, got ${events.join(',')}`);
+            }
+            if (calls.join(',') !== 'connect:iob_probe_0') {
+                throw new Error(`Expected one connect to iob_probe_0, got ${calls.join(',')}`);
+            }
+            if (!logs.some(([lvl, text]) => lvl === 'warn' && text.includes('lost its network iob_probe_0'))) {
+                throw new Error(`Expected a warning, got ${JSON.stringify(logs)}`);
+            }
+        });
+
+        it('should connect a stopped container before it is started', async () => {
+            const { calls } = await reconcile(IN_OWN_NETWORK, { mutate: withoutNetworks, status: 'exited' });
+            if (calls.join(',') !== 'connect:iob_probe_0,start') {
+                throw new Error(`Expected connect before start, got ${calls.join(',')}`);
+            }
+        });
+
+        it('should connect the default bridge of a service without networks', async () => {
+            const { calls } = await reconcile(SERVICE, { mutate: withoutNetworks });
+            if (calls.join(',') !== 'connect:bridge') {
+                throw new Error(`Expected one connect to bridge, got ${calls.join(',')}`);
+            }
+        });
+
+        it('should not connect anything when the network is there', async () => {
+            const { calls } = await reconcile(IN_OWN_NETWORK, { status: 'exited' });
+            if (calls.join(',') !== 'start') {
+                throw new Error(`Expected only the start, got ${calls.join(',')}`);
+            }
+        });
+
+        for (const mode of ['host', 'none']) {
+            it(`should leave network_mode ${mode} alone`, async () => {
+                const { calls } = await reconcile(
+                    `
+services:
+    svc:
+        image: nginx:1.27
+        container_name: svc
+        network_mode: ${mode}
+        labels:
+            - 'iobEnabled=true'
+`,
+                    { mutate: withoutNetworks },
+                );
+                if (calls.length) {
+                    throw new Error(`Expected no connect, got ${calls.join(',')}`);
+                }
+            });
+        }
+    });
 });

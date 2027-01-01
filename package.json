@@ -70,6 +70,6 @@
     "@types/node": "^22.20.5",
     "@types/tar-fs": "^2.0.4",
     "mocha": "^12.0.3",
-    "typescript": "~6.0.3"
+    "typescript": "~7.1.2"
   }
 }

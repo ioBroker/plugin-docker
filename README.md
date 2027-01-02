@@ -274,6 +274,9 @@ starting behind its socket. A daemon that does not answer by then counts as not 
 -->
 
 ## Changelog
+### **WORK IN PROGRESS**
+- (@DutchmanNL) A running container without any port no longer breaks the list of containers. The Docker API reports `Ports: null` for it, which ended in `Cannot read properties of null (reading 'map')` and terminated the adapter at start, also when the container did not belong to ioBroker
+
 ### 1.5.1 (2026-12-12)
 - (@GermanBluefox) A container that lost the network it was created in is connected to it again. Docker drops that network when a start fails while it sets up the networking - e.g. a port published on an address the host does not have yet, as after a power cut when the host boots faster than the router. The next start succeeded without any network: no published ports, no connection to the outside, while Docker still reported the container as healthy. The plugin now connects the missing network before it starts the container (also in the monitoring) and when it finds the container running without it, and logs a warning
 

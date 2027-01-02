@@ -1870,10 +1870,13 @@ export default class DockerManager {
                     createdAt: new Date(cont.Created * 1000).toISOString(),
                     status,
                     uptime: minutes.toString(),
-                    ports: cont.Ports.map(
-                        p =>
-                            `${p.IP ? `${p.IP}:` : ''}${p.PublicPort ? `${p.PublicPort}->` : ''}${p.PrivatePort}/${p.Type}`,
-                    ).join(', '),
+                    // Docker reports null instead of an empty list for a running container without any port
+                    ports: (cont.Ports || [])
+                        .map(
+                            p =>
+                                `${p.IP ? `${p.IP}:` : ''}${p.PublicPort ? `${p.PublicPort}->` : ''}${p.PrivatePort}/${p.Type}`,
+                        )
+                        .join(', '),
                     names: cont.Names.map(n => (n.startsWith('/') ? n.substring(1) : n)).join(', '),
                     labels: cont.Labels || {},
                 };
